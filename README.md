@@ -3,6 +3,8 @@
 Double-click `run_tendon.bat` to launch the simulator UI. The first
 run creates a virtual environment and installs the dependencies.
 
+![Simulator: Forward tab with tendon sliders and the 3D view of the three segments](docs/images/screenshot.png)
+
 Double-click `pack.bat` to zip the project to `..\continum_robot_YYYYMMDD_HHMM.zip`
 (a new file each time; `.venv`, caches, and logs are left out; edit the lists at
 the top of `pack.py` to change what is packed).
