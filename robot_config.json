@@ -1,0 +1,13 @@
+{
+  "_comment": "Written by Apply all settings in the Geometry tab; you can also edit it by hand and restart. tendons_per_segment: 3 or 4 holes per segment (up to 6). segment_angle_offsets_deg: null = spread evenly (40 deg for 3, 30 deg for 4), or three angles such as [0, 30, 60]. gravity_preset: a Mounting name such as \"Horizontal, gravity -y\", or \"Custom\". gravity_mps2: gravity [x, y, z] in m/s^2 in the base frame (+z = robot axis at the base); [0, 0, 0] = no gravity. disk_mass_g, tip_mass_g: grams.",
+  "tendons_per_segment": 3,
+  "segment_angle_offsets_deg": null,
+  "gravity_preset": "No gravity",
+  "gravity_mps2": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "disk_mass_g": 2.0,
+  "tip_mass_g": 0.0
+}
