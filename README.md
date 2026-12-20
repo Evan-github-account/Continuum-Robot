@@ -83,9 +83,8 @@ continum robot/
 │   ├─ tasks.py         the rules every tab follows (background tasks, Stop, button
 │   │                   rows, Apply / Defaults, layout helpers)
 │   ├─ common.py        colors, presets, shared helpers
-│   └─ tabs/            geometry, forward, inverse, trajectory, workspace,
-│                       + view.py (3D view and
-│                       disk-hole layout)
+│   └─ tabs/            config, forward, inverse, trajectory, workspace (one module
+│                       per tab) + view.py (3D view and disk-hole layout)
 ├─ data/
 │   └─ robot_config.json  all Config-tab settings (Config -> Apply)
 ├─ docs/images/         pictures used in this README
@@ -109,10 +108,9 @@ continum robot/
   tendons evenly: 360/(3N) degrees between segments (N = 3: S1 0/120/240, S2
   40/160/280, S3 80/200/320; N = 4: S1 0/90/180/270, S2 30/120/210/300, S3
   60/150/240/330). Disk holes: S1 disks have 3N holes, S2 2N, S3 N.
-* **Pulls**: motor position of each tendon, within the pull range (Config tab,
-  default -20 ... +20 mm); **+ = pull in (shorten)**,
-  - = pay out. Zero pulls = pretension T0 in every tendon = straight robot without
-  gravity.
+* **Pulls**: motor position of each tendon, within +/- the pull range (Config tab,
+  default 20 mm); **+ = pull in (shorten)**, - = pay out. Zero pulls = pretension
+  T0 in every tendon = straight robot without gravity.
 * **Tip direction**: theta = angle of the tip z-axis from +Z, phi = azimuth from +X.
 
 ---
@@ -179,9 +177,10 @@ tensions, the gravity setting and the tip sag compared with no gravity.
   (backbone mass included) and a tip payload.
 * **Apply** checks everything, rebuilds what depends on it (sliders, disk-hole plot,
   3D view) and saves `data/robot_config.json`. Changing the hole layout resets the
-  pulls to zero and clears the trajectory; any change clears the workspace samples
-  (they belong to the old settings). **Defaults** restores the example robot
-  (3 x 80 mm, 3 tendons per segment, no gravity) and applies it.
+  pulls to the startup bend (segment s bends toward its tendon s) and clears the
+  trajectory; a smaller pull range clamps the current pulls; any change clears the
+  workspace samples (they belong to the old settings). **Defaults** restores the
+  example robot (3 x 80 mm, 3 tendons per segment, no gravity) and applies it.
 
 ### Forward
 
@@ -242,8 +241,9 @@ constant (theta, phi).
 ### Workspace
 
 **Sampling**: number of samples (10-200000) and a random seed (the same seed gives
-the same samples); every motor pull is uniform in +/- the Config-tab pull range. **Options**: *Color by* (height z, distance from the robot axis, tip angle
-theta, largest tendon tension, number of slack tendons) and *Show in the 3D view*.
+the same samples); every motor pull is uniform in +/- the Config-tab pull range.
+**Options**: *Color by* (height z, distance from the robot axis, tip angle theta,
+largest tendon tension, number of slack tendons) and *Show in the 3D view*.
 
 * **▶ Compute** solves the equilibrium for every sample with the Config-tab
   settings, gravity included, in chunks: the cloud grows in the 3D view while it runs
@@ -258,9 +258,9 @@ theta, largest tendon tension, number of slack tendons) and *Show in the 3D view
 * The 3D view draws at most 6000 points (evenly thinned); Projections and the export
   use all of them.
 
-Random pulls of all motors make many tendons slack (about 80 % of the samples at
-+/-20 mm): the cloud shows every reachable tip position, not only the ones without
-slack. Color by *Slack tendons* to see which regions need them.
+Random pulls of all motors make many tendons slack (about 80 % of the samples at the
+default +/-20 mm): the cloud shows every reachable tip position, not only the ones
+without slack. Color by *Slack tendons* to see which regions need them.
 
 ---
 
@@ -309,10 +309,11 @@ for exact IK Jacobians.
 
 ## Inverse kinematics
 
-`core/tendon_ik.inverse_kinematics` finds bounded pulls (+/- the pull range, `pull_limit_mm`) near the current
-ones: bounded least squares on the tip position error (and, with a target direction,
-the direction error), plus a weak pull toward the current pulls (so the solution
-stays near the current setting and the pulls are defined).
+`core/tendon_ik.inverse_kinematics` finds bounded pulls (within +/- `pull_limit_mm`,
+the Config-tab pull range, default 20 mm) near the current ones: bounded least squares
+on the tip position error (and, with a target direction, the direction error), plus a
+weak pull toward the current pulls (so the solution stays near the current setting and
+the pulls are defined).
 
 | Mode | Unknowns | What it does |
 |---|---|---|
@@ -360,7 +361,8 @@ gravity along the robot axis). Forward kinematics with gravity: 5-25x faster.
   "gravity_preset": "No gravity",
   "gravity_mps2": [0.0, 0.0, 0.0],
   "disk_mass_g": 2.0,
-  "tip_mass_g": 0.0
+  "tip_mass_g": 0.0,
+  "pull_limit_mm": 20.0
 }
 ```
 
@@ -369,6 +371,8 @@ gravity along the robot axis). Forward kinematics with gravity: 5-25x faster.
 * `segment_angle_offsets_deg`: `null` = spread evenly, or three angles such as
   `[0, 30, 60]`.
 * `gravity_mps2` is in the base frame; `[0, 0, 0]` = no gravity.
+* `pull_limit_mm`: motor pull range +/- (mm, above 0, at most 100) for the sliders,
+  the IK and the workspace samples.
 * You can edit the file by hand and restart. If it is invalid, the simulator shows the
   error and does not start. An older `robot_config.json` in the project folder (from
   before the settings moved to `data/`) is still read.
@@ -399,6 +403,7 @@ state = tm.forward_kinematics(lengths, r, np.zeros((3, 3)), gravity=gravity)
 # inverse kinematics
 result = inverse_kinematics(lengths, r, (20, 15, 230), None, np.zeros((3, 3)),
                             match_direction=False, mode="tension", gravity=gravity)
+# (pull_limit_mm=... changes the +/-20 mm pull range; config.ik_kwargs() passes it)
 print(result.target_reached, result.position_error_mm, result.pulls_mm)
 
 # all settings of a saved configuration
@@ -418,15 +423,16 @@ state = tm.forward_kinematics(config.segment_lengths_mm, config.tendon_offset_mm
 * `tests/test_core.py`: straight robot at zero pulls; exact moment balance with slack
   tendons; with gravity (also pointing up and tilted) every solve ends in a stable
   equilibrium; sag direction; sensitivities against finite differences; all IK modes
-  reach a target, also with gravity and a direction; follower poses that would buckle
-  are not reported as reached; the solver process gives the same result as a direct
-  call; workspace samples are reproducible and match the forward kinematics; the
-  settings file (round trip, comments, old files, invalid values).
+  reach a target, also with gravity and a direction; the pull range bounds the IK
+  solution; follower poses that would buckle are not reported as reached; the solver
+  process gives the same result as a direct call; workspace samples are reproducible
+  and match the forward kinematics; the settings file (round trip, comments, old
+  files, invalid values, pull range).
 * `tests/test_gui.py`: builds the window, then checks the shared task flow (buttons
   while a task runs, one task at a time, Stop), a workspace run, and that settings
-  take effect only after Apply (which also clears the workspace; a change to 4
-  tendons per segment, and Defaults). Skipped without
-  a display; nothing is written to `data/`.
+  take effect only after Apply (which also clears the workspace; a smaller pull
+  range clamps the sliders; a change to 4 tendons per segment, and Defaults).
+  Skipped without a display; nothing is written to `data/`.
 
 About 10 s. **pack.bat** zips the project for sharing (edit the exclude lists at the
 top of `tools/pack.py`); `run.bat` recreates `.venv` on the other computer.

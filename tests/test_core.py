@@ -107,6 +107,14 @@ class InverseKinematics(unittest.TestCase):
                                         match_direction=False, mode=mode)
             self.assertTrue(result.target_reached, mode)
 
+    def test_pull_range_bounds_the_solution(self):
+        """A target out of reach with +/-2 mm: every pull stays within the range."""
+        for mode in ("position", "follower"):
+            result = inverse_kinematics(LENGTHS, R, (60, 40, 180), None, np.zeros((3, 3)),
+                                        match_direction=False, mode=mode, pull_limit_mm=2.0)
+            self.assertLessEqual(np.abs(result.pulls_mm).max(), 2.0, mode)
+            self.assertFalse(result.target_reached, mode)
+
     def test_position_and_direction_with_gravity(self):
         gravity = tm.GravityLoad((0, -9.81, 0), 2.0, 5.0, 6)
         direction = np.array((0.3, 0.2, 0.93))
@@ -192,7 +200,8 @@ class Settings(unittest.TestCase):
         config = robot_config.RobotConfig(segment_lengths_mm=(70.0, 80.0, 90.0),
                                           tendons_per_segment=4,
                                           gravity_preset="Custom",
-                                          gravity_mps2=(1.0, -2.0, -3.0))
+                                          gravity_mps2=(1.0, -2.0, -3.0),
+                                          pull_limit_mm=12.5)
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "robot_config.json")
             with open(path, "w", encoding="utf-8") as handle:
@@ -217,7 +226,8 @@ class Settings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "robot_config.json")
             for data in ({"disk_radius_mm": 5}, {"tendons_per_segment": 9},
-                         {"unknown": 1}, {"pretension_N": 0.01}):
+                         {"unknown": 1}, {"pretension_N": 0.01},
+                         {"pull_limit_mm": 0}, {"pull_limit_mm": 150}):
                 with open(path, "w", encoding="utf-8") as handle:
                     json.dump(data, handle)
                 with self.assertRaises(ValueError):

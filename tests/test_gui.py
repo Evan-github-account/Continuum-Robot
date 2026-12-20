@@ -69,13 +69,17 @@ class Gui(unittest.TestCase):
                 press("Apply")
                 self.assertEqual(app.config.segment_lengths_mm[0], 90.0)
                 self.assertEqual(app.ws_samples, {})     # cleared: old geometry
+                app.pull_limit.set("1")                  # pull range: sliders clamp
+                press("Apply")
+                self.assertEqual(float(app.pulls[0][0].cget("to")), 1.0)
+                self.assertLessEqual(abs(app._pull_values()).max(), 1.0)
                 app.tendon_count.set("4")
                 app._toggle_even_offsets()
                 press("Apply")
                 self.assertEqual([len(s) for s in app.pulls], [4, 4, 4])
                 press("Defaults")
                 self.assertEqual(app.config, RobotConfig())
-                self.assertEqual(len(saved), 3)
+                self.assertEqual(len(saved), 4)
         finally:
             root.destroy()
             app.solver.close()
