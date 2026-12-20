@@ -263,17 +263,13 @@ def _gravity_weights(gravity: "GravityLoad") -> np.ndarray:
     return masses_kg[:, None] * np.asarray(gravity.vector_mps2, dtype=float)
 
 
-def gravity_moments(bends, segment_lengths_mm, gravity: GravityLoad | None,
-                    with_jacobian: bool = False):
-    """Generalized gravity moments Q = -dV/db (6,) in N mm, and optionally dQ/db.
+def _gravity_terms(bends, lengths: np.ndarray, gravity: "GravityLoad",
+                   with_jacobian: bool = False):
+    """(V, Q = -dV/db, dQ/db or None) for active gravity, by central differences.
 
-    V = -sum m_k g . x_k(b) over the disk centers and the tip payload.
+    V = -sum m_k g . x_k(b) over the disk centers and the tip payload (N mm).
     """
     bends = np.asarray(bends, dtype=float).ravel()
-    if gravity is None or not gravity.active:
-        zero = np.zeros(6)
-        return (zero, np.zeros((6, 6))) if with_jacobian else zero
-    lengths = np.asarray(segment_lengths_mm, dtype=float)
     weights = _gravity_weights(gravity)
     step = _FD_STEP
     batch = (bends + _FD_OFFSETS[with_jacobian]).reshape(-1, 3, 2)
@@ -282,14 +278,28 @@ def gravity_moments(bends, segment_lengths_mm, gravity: GravityLoad | None,
     center, plus, minus = potential[0], potential[1:7], potential[7:13]
     moments = -(plus - minus) / (2.0 * step)
     if not with_jacobian:
-        return moments
+        return float(center), moments, None
     hessian = np.diag((plus - 2.0 * center + minus) / step ** 2)
     corners = potential[13:].reshape(-1, 4)
     mixed = (corners[:, 0] - corners[:, 1] - corners[:, 2] + corners[:, 3]) / (4.0 * step ** 2)
     rows, cols = _FD_PAIR_INDEX[:, 0], _FD_PAIR_INDEX[:, 1]
     hessian[rows, cols] = mixed
     hessian[cols, rows] = mixed
-    return moments, -hessian
+    return float(center), moments, -hessian
+
+
+def gravity_moments(bends, segment_lengths_mm, gravity: GravityLoad | None,
+                    with_jacobian: bool = False):
+    """Generalized gravity moments Q = -dV/db (6,) in N mm, and optionally dQ/db.
+
+    V = -sum m_k g . x_k(b) over the disk centers and the tip payload.
+    """
+    if gravity is None or not gravity.active:
+        zero = np.zeros(6)
+        return (zero, np.zeros((6, 6))) if with_jacobian else zero
+    _potential, moments, jacobian = _gravity_terms(
+        bends, np.asarray(segment_lengths_mm, dtype=float), gravity, with_jacobian)
+    return (moments, jacobian) if with_jacobian else moments
 
 
 def _arc_terms_scalar(angle: float) -> tuple[float, float]:
@@ -335,52 +345,41 @@ def tip_pose(bends, segment_lengths_mm) -> tuple[np.ndarray, np.ndarray]:
             np.array(((r00, r01, r02), (r10, r11, r12), (r20, r21, r22))))
 
 
-def _solve_bends(matrix: np.ndarray, rhs: np.ndarray, lengths: np.ndarray,
-                 gravity: GravityLoad | None, start: np.ndarray,
-                 cache: dict | None = None) -> np.ndarray:
-    """Solve matrix b = rhs + Q(b); linear without gravity, Newton otherwise.
+def tip_pose_derivatives(bends, segment_lengths_mm,
+                         step: float = 1e-7) -> tuple[np.ndarray, np.ndarray]:
+    """d tip position / d bends (3, 6) and d tip z-axis / d bends (3, 6).
 
-    The gravity Jacobian is reused between steps and refreshed only when the
-    residual stops shrinking quickly. ``cache`` (a dict) carries it between
-    calls with nearby bends, as in IK, so most solves need no new Jacobian.
+    Central differences on ``tip_pose`` (smooth, ~0.3 ms in all).
     """
-    if gravity is None or not gravity.active:
-        return np.linalg.solve(matrix, rhs)
-    bends = start.copy()
-    scale = 1.0 + float(np.linalg.norm(rhs))
-    # Without a cached gravity Jacobian, start with the elastic matrix only
-    # (Picard); add the Jacobian when the residual stops shrinking quickly.
-    cached = None if cache is None else cache.get("gravity_jacobian")
-    if cached is not None and cache.get("gravity_key") != gravity:
-        cached = None
-    tangent = matrix if cached is None else matrix - cached
-    previous = np.inf
-    own_jacobian = False  # Jacobian computed during this solve
-    clipped = False
-    for _ in range(80):
-        moments = gravity_moments(bends, lengths, gravity)
-        residual = matrix @ bends - rhs - moments
-        norm = float(np.linalg.norm(residual))
-        if norm < 1e-9 * scale:
-            break
-        # Slow progress after a clipped step is expected (the step limit, not
-        # a stale Jacobian), so only refresh after a full step or when the
-        # Jacobian came from Picard or the cache.
-        if norm > 0.1 * previous and not (own_jacobian and clipped):
-            _moments, jacobian = gravity_moments(bends, lengths, gravity, with_jacobian=True)
-            tangent = matrix - jacobian
-            own_jacobian = True
-            if cache is not None:
-                cache["gravity_jacobian"] = jacobian
-                cache["gravity_key"] = gravity
-        previous = norm
-        step = np.linalg.solve(tangent, -residual)
-        largest = float(np.max(np.abs(step)))
-        clipped = largest > 0.3
-        if clipped:
-            step *= 0.3 / largest
-        bends = bends + step
-    return bends
+    values = np.asarray(bends, dtype=float).ravel()
+    d_position = np.empty((3, 6))
+    d_axis = np.empty((3, 6))
+    for index in range(6):
+        delta = np.zeros(6)
+        delta[index] = step
+        plus_position, plus_rotation = tip_pose(values + delta, segment_lengths_mm)
+        minus_position, minus_rotation = tip_pose(values - delta, segment_lengths_mm)
+        d_position[:, index] = (plus_position - minus_position) / (2.0 * step)
+        d_axis[:, index] = (plus_rotation[:, 2] - minus_rotation[:, 2]) / (2.0 * step)
+    return d_position, d_axis
+
+
+_MAX_BEND_STEP = 0.3  # rad: largest bend change per Newton step under gravity
+
+
+def _descent_step(hessian: np.ndarray, gradient: np.ndarray) -> np.ndarray:
+    """Newton step -H^-1 g, with H shifted until positive definite."""
+    symmetric = 0.5 * (hessian + hessian.T)
+    shift = 0.0
+    scale = float(np.max(np.abs(np.diag(symmetric)))) or 1.0
+    for _ in range(30):
+        try:
+            factor = np.linalg.cholesky(symmetric + shift * np.eye(symmetric.shape[0]))
+        except np.linalg.LinAlgError:
+            shift = max(2.0 * shift, 1e-3 * scale)
+            continue
+        return -np.linalg.solve(factor.T, np.linalg.solve(factor, gradient))
+    return -gradient / scale
 
 
 def solve_equilibrium(
@@ -395,8 +394,8 @@ def solve_equilibrium(
     minimum_tension_N: float = 0.1,
     gravity: GravityLoad | None = None,
     initial_bends=None,
-    gravity_cache: dict | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    with_sensitivity: bool = False,
+):
     """Solve the coupled moment balance of all three segments.
 
     Segment i moment: (EI / L_i) b_i = r * sum of d_j T_j over tendons passing
@@ -405,10 +404,22 @@ def solve_equilibrium(
     T_j = T0 + k (pull_j - r * sum_{i <= owner} d_j . b_i), clamped to the
     minimum tension when slack. Tension-controlled tendons (``tension_fixed``)
     hold ``fixed_tensions_N`` and their motor pull is solved instead.
-    ``initial_bends`` warm-starts the nonlinear gravity solve, and
-    ``gravity_cache`` (a dict kept by the caller) reuses its Jacobian.
 
-    Returns (bends (3, 2), tensions (3, N), pulls (3, N)).
+    The balance is the stationarity condition of the total potential energy
+    E(b) = 1/2 b.K.b - sum_j Phi_j(r g_j . b) - r b.G_F^T T_F + V(b), where
+    Phi_j' = T_j (C^1 also where a tendon goes slack). E is minimized by Newton
+    with a line search (Hessian shifted when gravity makes it indefinite, step
+    limited to 0.3 rad with gravity), so slack tendons need no separate
+    iteration and the solve always ends in a stable equilibrium. Without
+    gravity E is strictly convex: its minimum is the unique solution.
+    ``initial_bends`` warm-starts the solve.
+
+    Returns (bends (3, 2), tensions (3, N), pulls (3, N)). With
+    ``with_sensitivity`` a fourth item gives the derivatives of the solution
+    with respect to the commanded pulls (implicit function theorem on the
+    moment balance, slack set held fixed): ``(d bends / d pulls (6, 3N),
+    d pulls / d pulls (3N, 3N))``; the second is the identity for
+    position-controlled tendons and r G db/dp for tension-controlled ones.
     """
     lengths = np.asarray(segment_lengths_mm, dtype=float)
     r = float(tendon_offset_mm)
@@ -423,30 +434,70 @@ def solve_equilibrium(
                else np.asarray(fixed_tensions_N, dtype=float).ravel())
     stiffness = np.diag(_stiffness_diagonal(lengths, float(bending_stiffness_Nmm2)))
     g = _ROUTING
+    free = ~fixed
+    with_gravity = gravity is not None and gravity.active
+    fixed_moment = r * g[fixed].T @ fixed_t[fixed]
+    # Tendon energy Phi(s), s = r g.b: -u^2 / 2k while taut (u = raw tension),
+    # continued linearly (slope t_min) once slack, so Phi' = T everywhere.
+    slack_start = pulls - (t_min - t0) / k
 
-    active = ~fixed
+    def evaluate(b):
+        stretch = r * g @ b
+        raw = t0 + k * (pulls - stretch)
+        taut = free & (raw >= t_min)
+        tension = np.where(taut, raw, t_min)
+        phi = np.where(raw >= t_min, -raw * raw / (2.0 * k),
+                       -t_min * t_min / (2.0 * k) + t_min * (stretch - slack_start))
+        energy = 0.5 * b @ stiffness @ b - np.sum(phi[free]) - fixed_moment @ b
+        tendon_moment = r * g[free].T @ tension[free] + fixed_moment
+        gradient = stiffness @ b - tendon_moment
+        hessian = stiffness + k * r * r * g[taut].T @ g[taut]
+        if with_gravity:
+            potential, moments, d_moments = _gravity_terms(b, lengths, gravity, True)
+            energy += potential
+            gradient = gradient - moments
+            hessian = hessian - d_moments
+        scale = 1.0 + float(np.linalg.norm(tendon_moment))
+        return energy, gradient, hessian, raw, taut, scale
+
     bends = (np.zeros(6) if initial_bends is None
              else np.asarray(initial_bends, dtype=float).ravel().copy())
-    if initial_bends is not None:
-        # Warm-start the slack set too, so the usual case needs one pass.
-        active = ~fixed & (t0 + k * (pulls - r * g @ bends) >= t_min)
-    raw = np.full(total, t0)
-    for _ in range(40):
-        clamped = ~fixed & ~active
-        matrix = stiffness + k * r ** 2 * g[active].T @ g[active]
-        rhs = (r * g[active].T @ (t0 + k * pulls[active])
-               + r * g[clamped].T @ np.full(np.count_nonzero(clamped), t_min)
-               + r * g[fixed].T @ fixed_t[fixed])
-        bends = _solve_bends(matrix, rhs, lengths, gravity, bends, gravity_cache)
-        raw = t0 + k * (pulls - r * g @ bends)
-        new_active = ~fixed & (raw >= t_min)
-        if np.array_equal(new_active, active):
+    energy, gradient, hessian, raw, taut, scale = evaluate(bends)
+    for _ in range(100):
+        norm = float(np.linalg.norm(gradient))
+        if norm < 1e-9 * scale:
             break
-        active = new_active
-    tensions = np.where(fixed, fixed_t, np.where(active, raw, t_min))
+        step = _descent_step(hessian, gradient)
+        if with_gravity:
+            largest = float(np.max(np.abs(step)))
+            if largest > _MAX_BEND_STEP:
+                step *= _MAX_BEND_STEP / largest
+        slope = float(gradient @ step)
+        alpha = 1.0
+        for _halving in range(30):
+            trial = bends + alpha * step
+            values = evaluate(trial)
+            if values[0] <= energy + 1e-4 * alpha * slope:
+                break
+            # Near the solution E changes less than its rounding error: then
+            # accept a step that does not raise E and lowers the residual.
+            if (values[0] <= energy + 1e-12 * (1.0 + abs(energy))
+                    and np.linalg.norm(values[1]) < norm):
+                break
+            alpha *= 0.5
+        else:
+            break  # no further descent possible
+        bends = trial
+        energy, gradient, hessian, raw, taut, scale = values
+    tensions = np.where(fixed, fixed_t, np.where(taut, raw, t_min))
     solved_pulls = np.where(fixed, (fixed_t - t0) / k + r * g @ bends, pulls)
     shape = (SEGMENTS, TENDONS_PER_SEGMENT)
-    return bends.reshape(3, 2), tensions.reshape(shape), solved_pulls.reshape(shape)
+    result = (bends.reshape(3, 2), tensions.reshape(shape), solved_pulls.reshape(shape))
+    if not with_sensitivity:
+        return result
+    d_bends = np.linalg.solve(hessian, (r * k) * (g * taut[:, None]).T)
+    d_pulls = np.diag(free.astype(float)) + (r * fixed)[:, None] * (g @ d_bends)
+    return result + ((d_bends, d_pulls),)
 
 
 def pulls_for_tensions(

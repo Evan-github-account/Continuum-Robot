@@ -1,0 +1,26 @@
+{
+  "_comment": "Written by Apply in the Config tab (all its settings); you can also edit it by hand and restart. Lengths in mm, stiffness k in N/mm, EI in N mm^2, tensions in N. tendons_per_segment: 3 or 4 holes per segment (up to 6). segment_angle_offsets_deg: null = spread evenly (40 deg for 3, 30 deg for 4), or three angles such as [0, 30, 60]. gravity_preset: a Mounting name such as \"Horizontal, gravity -y\", or \"Custom\". gravity_mps2: gravity [x, y, z] in m/s^2 in the base frame (+z = robot axis at the base); [0, 0, 0] = no gravity. disk_mass_g, tip_mass_g: grams.",
+  "segment_lengths_mm": [
+    80.0,
+    80.0,
+    80.0
+  ],
+  "tendon_offset_mm": 8.0,
+  "disk_radius_mm": 14.0,
+  "disks_per_segment": 6,
+  "tendon_stiffness_N_per_mm": 5.0,
+  "bending_stiffness_Nmm2": 500.0,
+  "pretension_N": 5.0,
+  "minimum_tension_N": 0.1,
+  "tendons_per_segment": 3,
+  "segment_angle_offsets_deg": null,
+  "gravity_preset": "Pointing up (gravity -z)",
+  "gravity_mps2": [
+    0.0,
+    0.0,
+    -9.81
+  ],
+  "disk_mass_g": 2.0,
+  "tip_mass_g": 0.0,
+  "pull_limit_mm": 30.0
+}

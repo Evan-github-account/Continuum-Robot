@@ -1,4 +1,4 @@
-"""Pack the project into a zip next to the project folder (run by pack.bat).
+"""Pack the project into a zip next to the project folder (run by ..\pack.bat).
 
 Output: <parent folder>/continum_robot_YYYYMMDD_HHMM.zip (a new file each time, never overwritten).
 Left out: the virtual environment, Python caches, logs and zip files.
@@ -11,13 +11,13 @@ import sys
 import time
 import zipfile
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # project folder
 NAME = os.path.basename(ROOT)
 ZIP_NAME = NAME.replace(" ", "_")
 
-EXCLUDE_DIRS = {".venv", "venv", "__pycache__", ".git", ".idea", ".vscode"}
-EXCLUDE_EXT = (".pyc", ".pyo", ".nbi", ".nbc", ".log", ".zip", ".tmp")
-EXCLUDE_FILES: set[str] = set()   # paths relative to the project, e.g. "gui/tendon_app.py"
+EXCLUDE_DIRS = {".venv", "venv", "__pycache__", ".git", ".idea", ".vscode", ".pytest_cache"}
+EXCLUDE_EXT = (".pyc", ".pyo", ".nbi", ".nbc", ".log", ".zip", ".tmp", ".part")
+EXCLUDE_FILES: set[str] = set()   # paths relative to the project, e.g. "gui/app.py"
 
 
 def collect():
@@ -62,7 +62,7 @@ def main() -> int:
         print(f"[error] {e}")
         return 1
     print(f"Done: {out}  ({os.path.getsize(out) / 1e6:.1f} MB, checked OK)")
-    print("Not included: .venv (run_tendon.bat recreates it), caches, logs.")
+    print("Not included: .venv (run.bat recreates it), caches, logs.")
     return 0
 
 

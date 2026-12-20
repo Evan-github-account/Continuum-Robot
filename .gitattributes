@@ -1,0 +1,4 @@
+# Line endings: LF in the repository; batch files need CRLF on Windows
+* text=auto
+*.bat text eol=crlf
+*.png binary

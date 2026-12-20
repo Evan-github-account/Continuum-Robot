@@ -1,8 +1,10 @@
 @echo off
-REM Tendon-driven continum robot simulator
+REM ============================================================
+REM  Used by run.bat: creates .venv on the first run and
+REM  installs requirements.txt whenever it changed.  Exit code 1 on failure.
+REM ============================================================
 setlocal
-cd /d "%~dp0"
-set PYTHONUTF8=1
+cd /d "%~dp0.."
 
 if not exist ".venv\Scripts\python.exe" (
     echo [setup] Creating virtual environment .venv ...
@@ -15,6 +17,8 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 set "VPY=.venv\Scripts\python.exe"
+
+REM Install / update dependencies only when requirements.txt changed
 fc /b requirements.txt ".venv\requirements.installed" >nul 2>&1
 if errorlevel 1 (
     echo [setup] Installing dependencies ...
@@ -27,6 +31,4 @@ if errorlevel 1 (
     )
     copy /y requirements.txt ".venv\requirements.installed" >nul
 )
-
-start "" ".venv\Scripts\pythonw.exe" tendon_main.py
-endlocal
+exit /b 0

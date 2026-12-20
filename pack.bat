@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM  One-click packing: zips the project to ..\continum_robot_YYYYMMDD_HHMM.zip
-REM  (without .venv, caches and logs). See pack.py.
+REM  (without .venv, caches and logs). See tools\pack.py.
 REM ============================================================
 setlocal
 cd /d "%~dp0"
@@ -16,12 +16,12 @@ if not defined PY (
     python --version >nul 2>&1 && set "PY=python"
 )
 if not defined PY (
-    echo [error] Python not found. Run run_tendon.bat once, or install Python 3.10+.
+    echo [error] Python not found. Run run.bat once, or install Python 3.10+.
     pause
     exit /b 1
 )
 
-%PY% pack.py
+%PY% tools\pack.py
 set ERR=%errorlevel%
 echo.
 pause
